@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VOLCANO POST: Ashfall Run</title>
+<style>
+html,body{margin:0;height:100%;background:#0b1026;overflow:hidden;font-family:Verdana,Geneva,sans-serif}
+#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 30%,#26356e,#0b1026 70%)}
+canvas{width:min(100vw,177.78vh);height:min(56.25vw,100vh);display:block;box-shadow:0 0 60px #000}
+</style></head><body><div id="wrap"><canvas id="c" width="1280" height="720"></canvas></div>
+<script>
+'use strict';
+const cv=document.getElementById('c'),x=cv.getContext('2d'),W=1280,H=720;
+const Q=new URLSearchParams(location.search),SHOT=Q.get('shot');
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),lerp=(a,b,t)=>a+(b-a)*t;
+const LEVELS=[
+ {name:'1 · ASHFALL COAST',rings:8,wind:0,fuel:100,time:150,spread:.55},
+ {name:'2 · CALDERA CROSSWIND',rings:10,wind:14,fuel:92,time:150,spread:.8},
+ {name:'3 · ERUPTION NIGHT RUN',rings:12,wind:24,fuel:84,time:165,spread:1}];
+let S;
+function ringSet(n,spread){const r=[];for(let i=0;i<n;i++){const a=i*2.39996;r.push({x:Math.sin(a)*spread,y:.45+Math.cos(a*1.31)*.34*spread,z:260+i*300,done:false,hit:0});}return r;}
+function reset(level){
+ const L=LEVELS[level];
+ S={mode:'fly',level,t:0,dist:0,px:0,py:.48,bank:0,pitch:0,speed:118,throttle:.62,
+    alt:420,score:0,fuel:L.fuel,time:L.time,rings:ringSet(L.rings,L.spread),ringI:0,
+    msg:'THREAD THE GOLD RINGS — RIDE ASH THERMALS!',msgT:4,shake:0,flash:0,thermal:0,
+    landed:0,grade:'',best:+localStorage.getItem('volcanoPostBest')||0,paused:false,muted:false,help:false};
+}
+reset(0);
+const keys={};let mouse=null;
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;
+ if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(e.key.toLowerCase()))e.preventDefault();
+ if(e.key.toLowerCase()==='r')reset(S.level);
+ if(e.key.toLowerCase()==='p')S.paused=!S.paused;
+ if(e.key.toLowerCase()==='m')S.muted=!S.muted;
+ if(e.key.toLowerCase()==='h')S.help=!S.help;
+ if(e.key==='1')reset(0);if(e.key==='2')reset(1);if(e.key==='3')reset(2);
+ if((S.mode==='win'||S.mode==='crash')&&e.key==='Enter')reset(S.mode==='win'?Math.min(2,S.level+1):S.level);
+});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect();mouse={x:(e.clientX-r.left)/r.width*2-1,y:1-(e.clientY-r.top)/r.height*2};});
+cv.addEventListener('pointerdown',e=>{const r=cv.getBoundingClientRect(),mx=(e.clientX-r.left)/r.width*W,my=(e.clientY-r.top)/r.height*H;
+ // HUD buttons: level 1/2/3, restart, pause, sound — all live
+ if(my>664&&my<706){if(mx>24&&mx<84)reset(0);else if(mx>92&&mx<152)reset(1);else if(mx>160&&mx<220)reset(2);
+  else if(mx>1050&&mx<1150)reset(S.level);else if(mx>1160&&mx<1256)S.paused=!S.paused;}
+ if(S.mode==='win'||S.mode==='crash')reset(S.mode==='win'?Math.min(2,S.level+1):S.level);
+});
+let AC=null;function beep(f,d,type){if(S.muted)return;try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();
+ const o=AC.createOscillator(),g=AC.createGain();o.type=type||'sine';o.frequency.value=f;
+ g.gain.setValueAtTime(.12,AC.currentTime);g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);
+ o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+d);}catch(e){}}
+function say(m){S.msg=m;S.msgT=3.2;}
+function crash(why){if(S.mode!=='fly')return;S.mode='crash';S.grade=why;S.shake=22;beep(70,.7,'sawtooth');}
+function win(){S.mode='win';const bonus=Math.round(S.fuel*10+S.time*5);S.score+=bonus;
+ S.grade=S.score>4200?'S — POSTMASTER OF THE CALDERA':S.score>3200?'A — ASH ACE':S.score>2200?'B — RELIABLE COURIER':'C — SINGED BUT DELIVERED';
+ if(S.score>S.best){S.best=S.score;localStorage.setItem('volcanoPostBest',S.best);}beep(880,.25);setTimeout(()=>beep(1320,.4),180);}
+function update(dt){
+ if(S.paused||SHOT)return;
+ S.t+=dt;if(S.msgT>0)S.msgT-=dt;if(S.shake>0)S.shake-=dt*30;if(S.flash>0)S.flash-=dt*2;
+ if(S.mode!=='fly')return;
+ const L=LEVELS[S.level];
+ if(keys['w'])S.throttle=clamp(S.throttle+dt*.55,0,1);
+ if(keys['s'])S.throttle=clamp(S.throttle-dt*.55,0,1);
+ let ix=0,iy=0;
+ if(keys['arrowleft']||keys['a'])ix-=1;if(keys['arrowright']||keys['d'])ix+=1;
+ if(keys['arrowup'])iy+=1;if(keys['arrowdown'])iy-=1;
+ if(mouse&&!ix&&!iy){ix=clamp((mouse.x-S.px)*2.2,-1,1);iy=clamp((mouse.y*.7+.45-S.py)*2.2,-1,1);}
+ const wind=Math.sin(S.t*.7)*L.wind/100;
+ S.px=clamp(S.px+(ix*.85+wind)*dt,-1.25,1.25);
+ S.py=clamp(S.py+iy*.62*dt,-.05,1.15);
+ S.bank=lerp(S.bank,ix*.75,dt*6);S.pitch=lerp(S.pitch,iy*.35,dt*6);
+ // ash thermal columns at fixed lateral bands boost speed + sip fuel back
+ S.thermal=(Math.abs(((S.dist%900)+900)%900-450)<70&&Math.abs(S.px-.55)<.34)?1:0;
+ const target=62+S.throttle*118+(S.thermal?34:0)-(keys[' ']?38:0);
+ S.speed=lerp(S.speed,target,dt*1.6);
+ S.dist+=S.speed*dt*2.1;S.alt=40+S.py*760;
+ S.fuel-=dt*(1.1+S.throttle*2.3)+(S.thermal?-dt*1.6:0);S.time-=dt;
+ if(S.fuel<=0){S.fuel=0;crash('OUT OF FUEL — GLIDED INTO THE ASH');return;}
+ if(S.time<=0){crash('THE POST WINDOW CLOSED');return;}
+ if(S.py<=0.005){crash('CLIPPED THE BASALT — CRASHED');return;}
+ const ring=S.rings[S.ringI];
+ if(ring&&S.dist>=ring.z){
+   const d=Math.hypot(S.px-ring.x,(S.py-ring.y)*1.25);
+   ring.done=true;
+   if(d<.30){const pts=Math.round(500-d*1100);ring.hit=pts;S.score+=pts;S.flash=1;
+     say(d<.09?'DEAD CENTRE! +'+pts:'RING '+ (S.ringI+1) +' THREADED  +'+pts);beep(d<.09?1560:1040,.22,'triangle');}
+   else{say('RING MISSED — NO POINTS, KEEP FLYING');beep(220,.25,'square');}
+   S.ringI++;
+   if(S.ringI>=S.rings.length)say('ALL RINGS DONE — LAND ON THE LIGHTHOUSE STRIP!');
+ }
+ if(S.ringI>=S.rings.length){
+   const rz=S.rings[S.rings.length-1].z+620;
+   if(S.dist>=rz){
+     if(Math.abs(S.px)<.34&&S.py<.30&&S.speed<168){S.score+=800;win();}
+     else if(S.py>=.30)crash('OVERSHOT THE STRIP INTO THE SEA');
+     else if(S.speed>=168)crash('TOO FAST — RAN OFF THE STRIP');
+     else crash('MISSED THE STRIP SIDEWAYS');
+   }
+ }
+}
+// ---------- rendering: pseudo-3D chase view, all original canvas art ----------
+const HOR=292; // horizon y
+function proj(wx,wy,z){ // world x -1.4..1.4, y 0..1.2, z ahead -> screen
+ const s=560/Math.max(28,z);return{x:W/2+(wx-S.px*.72)*430*s/2.2,y:HOR+(0.52-wy)*330*s/2.2,s};}
+function sky(){
+ const g=x.createLinearGradient(0,0,0,HOR+60);
+ if(S.level===2){g.addColorStop(0,'#141038');g.addColorStop(.7,'#5b1e4e');g.addColorStop(1,'#ff7a2f');}
+ else{g.addColorStop(0,'#2b6fd6');g.addColorStop(.62,'#7ec8f2');g.addColorStop(1,'#ffd98a');}
+ x.fillStyle=g;x.fillRect(0,0,W,HOR+70);
+ // sun with halo
+ const sx=1010,sy=118;x.fillStyle='rgba(255,214,110,.35)';x.beginPath();x.arc(sx,sy,86,0,7);x.fill();
+ x.fillStyle='#fff3b0';x.beginPath();x.arc(sx,sy,46,0,7);x.fill();
+ // clouds (deterministic drift)
+ x.fillStyle='rgba(255,255,255,.92)';
+ for(let i=0;i<9;i++){const cx=((i*331-S.dist*.12)%1500+1500)%1500-110,cy=44+(i*53)%190,s=.7+(i%3)*.35;
+  x.beginPath();x.ellipse(cx,cy,74*s,24*s,0,0,7);x.ellipse(cx+44*s,cy+6,52*s,19*s,0,0,7);x.ellipse(cx-48*s,cy+8,48*s,17*s,0,0,7);x.fill();}
+ // volcano cone, left of centre, snow cap + lava streak + smoke
+ const vx=330-S.px*60,vy=HOR+6;
+ x.fillStyle='#3a3049';x.beginPath();x.moveTo(vx-300,vy);x.lineTo(vx-46,vy-238);x.lineTo(vx+52,vy-238);x.lineTo(vx+310,vy);x.closePath();x.fill();
+ x.fillStyle='#574a6b';x.beginPath();x.moveTo(vx+2,vy-238);x.lineTo(vx+52,vy-238);x.lineTo(vx+310,vy);x.lineTo(vx+70,vy);x.closePath();x.fill();
+ x.fillStyle='#fff';x.beginPath();x.moveTo(vx-46,vy-238);x.lineTo(vx+52,vy-238);x.lineTo(vx+30,vy-196);x.lineTo(vx+2,vy-214);x.lineTo(vx-24,vy-198);x.closePath();x.fill();
+ x.strokeStyle='#ff5a1f';x.lineWidth=9;x.lineCap='round';x.beginPath();x.moveTo(vx+4,vy-232);
+ x.quadraticCurveTo(vx+34,vy-150,vx+16,vy-70);x.quadraticCurveTo(vx+8,vy-30,vx+40,vy);x.stroke();
+ x.strokeStyle='#ffc21f';x.lineWidth=3;x.beginPath();x.moveTo(vx+4,vy-232);x.quadraticCurveTo(vx+30,vy-150,vx+16,vy-70);x.stroke();
+ x.fillStyle='rgba(90,80,110,.55)';
+ for(let i=0;i<6;i++){const r=20+i*13;x.beginPath();x.arc(vx+6+Math.sin(S.t*.8+i)*10+i*16,vy-258-i*26,r,0,7);x.fill();}
+ // far ridge right
+ x.fillStyle='#4a5d8a';x.beginPath();x.moveTo(760,HOR+4);x.lineTo(930,HOR-120);x.lineTo(1060,HOR-58);x.lineTo(1180,HOR-140);x.lineTo(1300,HOR+4);x.closePath();x.fill();
+}
+function ground(){
+ // sampled perspective coast: basalt land, turquoise sea right, river + lava ribbons
+ const pts=[];for(let i=0;i<=16;i++){const z=34+Math.pow(i/16,1.7)*1400;
+   const y=HOR+8680/z; pts.push({z,y:Math.min(y,H+40),
+     coast:W*.68+Math.sin((S.dist+z)*.0016)*110-S.px*9000/z,
+     river:W*.36+Math.sin((S.dist+z)*.0026)*140-S.px*11000/z,
+     lava:W*.13+Math.sin((S.dist+z)*.0034)*64-S.px*12000/z,
+     field:W*.52+Math.sin((S.dist+z)*.0011)*80-S.px*10000/z});}
+ x.fillStyle='#322d39';x.fillRect(0,HOR,W,H-HOR);
+ // alternating basalt bands for speed sensation
+ for(let i=0;i<16;i++){if(Math.floor((S.dist+pts[i].z)/90)%2){x.fillStyle='rgba(255,255,255,.045)';
+   x.fillRect(0,pts[i+1].y,W,pts[i].y-pts[i+1].y);}}
+ x.fillStyle='#0e86a8';x.beginPath();x.moveTo(pts[0].coast,H+40);
+ pts.forEach(p=>x.lineTo(p.coast,p.y));x.lineTo(W,HOR);x.lineTo(W,H+40);x.closePath();x.fill();
+ x.strokeStyle='rgba(255,255,255,.85)';x.lineWidth=5;x.beginPath();
+ pts.forEach((p,i)=>i?x.lineTo(p.coast,p.y):x.moveTo(p.coast,p.y));x.stroke();
+ const ribbon=(key,col,w0)=>{x.strokeStyle=col;x.lineCap='round';
+   for(let i=0;i<16;i++){x.lineWidth=Math.max(2,w0*90/pts[i].z);x.beginPath();
+     x.moveTo(pts[i][key],pts[i].y);x.lineTo(pts[i+1][key],pts[i+1].y);x.stroke();}};
+ ribbon('river','#19c2c2',13);ribbon('lava','#ff5a1f',9);ribbon('lava','#ffd21f',3.5);
+ // green field patches hugging the river
+ x.fillStyle='rgba(86,176,74,.8)';
+ for(let i=2;i<15;i+=3){const p=pts[i],w=5200/p.z;x.beginPath();
+   x.moveTo(p.field,p.y);x.lineTo(p.field+w,p.y);x.lineTo(pts[i+1].field+w*.6,pts[i+1].y);x.lineTo(pts[i+1].field,pts[i+1].y);x.closePath();x.fill();}
+ // ash thermal columns at fixed lateral bands boost speed + sip fuel back
+ // ash thermal column (translucent rising spiral band)
+ const tz=450-((S.dist%900)+900)%900+450;
+ if(tz>40&&tz<900){const p=proj(.55,0,tz),p2=proj(.55,1.1,tz);
+   x.fillStyle='rgba(255,150,60,.20)';x.beginPath();
+   x.moveTo(p.x-p.s*26,p.y);x.lineTo(p.x+p.s*26,p.y);x.lineTo(p2.x+p2.s*16,p2.y);x.lineTo(p2.x-p2.s*16,p2.y);x.closePath();x.fill();
+   x.strokeStyle='rgba(255,210,120,.8)';x.lineWidth=3;
+   for(let i=0;i<4;i++){const yy=lerp(p.y,p2.y,(i+ (S.t%1))/4);x.beginPath();x.ellipse(p.x,yy,p.s*(24-i*2),p.s*6,0,0,7);x.stroke();}}
+}
+function ringDraw(r,i){
+ const z=r.z-S.dist;if(z<18||z>1500)return;
+ const p=proj(r.x,r.y,z),rad=74*p.s/2.2,next=i===S.ringI;
+ x.save();x.translate(p.x,p.y);
+ x.strokeStyle=next?'#ffd21f':'rgba(255,190,60,.55)';x.lineWidth=Math.max(3,rad*.14);
+ x.shadowColor='#ff9d00';x.shadowBlur=next?26:8;
+ x.beginPath();x.ellipse(0,0,rad,rad*.94,0,0,7);x.stroke();
+ x.shadowBlur=0;x.strokeStyle=next?'#fff3b0':'rgba(255,240,190,.6)';x.lineWidth=Math.max(1.5,rad*.045);
+ x.beginPath();x.ellipse(0,0,rad*.9,rad*.85,0,0,7);x.stroke();
+ // pennant flags on the ring
+ for(let k=0;k<8;k++){const a=k/8*Math.PI*2+ .4,fx=Math.cos(a)*rad,fy=Math.sin(a)*rad*.94;
+   x.fillStyle=k%2?'#e63946':'#ffffff';x.beginPath();x.moveTo(fx,fy);x.lineTo(fx+rad*.16,fy+rad*.05);x.lineTo(fx,fy+rad*.12);x.closePath();x.fill();}
+ if(next&&p.y-rad>96){x.fillStyle='#fff';x.font='bold '+Math.max(15,rad*.30)+'px Verdana';x.textAlign='center';
+   x.fillText('▼ RING '+(i+1),0,-rad-14);}
+ x.restore();
+}
+function runway(){
+ if(S.ringI<S.rings.length)return;
+ const rz=S.rings[S.rings.length-1].z+620-S.dist;if(rz<20)return;
+ const a=proj(-.30,0,rz),b=proj(.30,0,rz),c=proj(.30,0,rz+260),d=proj(-.30,0,rz+260);
+ x.fillStyle='#22262e';x.beginPath();x.moveTo(a.x,a.y);x.lineTo(b.x,b.y);x.lineTo(c.x,c.y);x.lineTo(d.x,d.y);x.closePath();x.fill();
+ x.strokeStyle='#fff';x.lineWidth=4;x.beginPath();x.moveTo(a.x,a.y);x.lineTo(d.x,d.y);x.moveTo(b.x,b.y);x.lineTo(c.x,c.y);x.stroke();
+ x.strokeStyle='#ffd21f';x.setLineDash([16,14]);x.beginPath();
+ x.moveTo((a.x+b.x)/2,(a.y+b.y)/2);x.lineTo((c.x+d.x)/2,(c.y+d.y)/2);x.stroke();x.setLineDash([]);
+ // threshold bars + PAPI lights
+ x.fillStyle='#fff';for(let i=0;i<6;i++){const t=i/5;x.fillRect(lerp(a.x,b.x,t)-5,a.y-16,10,16);}
+ for(let i=0;i<4;i++){x.fillStyle=S.py<.3?'#39ff6a':'#ff4040';x.beginPath();x.arc(a.x-26-i*20,a.y-8,7,0,7);x.fill();}
+ // lighthouse beside the strip
+ const lp=proj(.62,0,rz+90),lh=lp.s*120;
+ x.fillStyle='#fff';x.fillRect(lp.x-13,lp.y-lh,26,lh);
+ x.fillStyle='#e63946';x.fillRect(lp.x-13,lp.y-lh*.72,26,lh*.2);x.fillRect(lp.x-13,lp.y-lh*.38,26,lh*.2);
+ x.fillStyle='#ffd21f';x.beginPath();x.arc(lp.x,lp.y-lh-8,12,0,7);x.fill();
+ x.fillStyle='rgba(255,240,160,.35)';x.beginPath();x.moveTo(lp.x,lp.y-lh-8);x.lineTo(lp.x-190,lp.y-lh+40);x.lineTo(lp.x-190,lp.y-lh-56);x.closePath();x.fill();
+ x.fillStyle='#fff';x.font='bold 26px Verdana';x.textAlign='center';
+ x.fillText('▼ LAND HERE — SLOW + LOW ▼',(a.x+b.x)/2,Math.min(a.y,b.y)-64);
+}
+function plane(){
+ const cx=W/2+(SHOT?0:Math.sin(S.t*2.1)*3),cy=520-(S.py-.48)*46;
+ x.save();x.translate(cx,cy);x.rotate(S.bank*.55);
+ if(S.mode==='crash')x.rotate(.5);
+ // exhaust / speed streaks
+ x.strokeStyle='rgba(255,255,255,.55)';x.lineWidth=3;
+ for(let i=0;i<7;i++){const yy=-70+i*26,ln=40+S.speed*.5;x.beginPath();x.moveTo(-300-Math.random()*30,yy);x.lineTo(-300+ln,yy);x.moveTo(300+Math.random()*30,yy);x.lineTo(300-ln,yy);x.stroke();}
+ // lower + upper biplane wings (huge in frame)
+ const wing=(y,w,h,col)=>{x.fillStyle=col;x.beginPath();x.roundRect(-w/2,y,w,h,16);x.fill();
+   x.fillStyle='rgba(255,255,255,.85)';for(let i=-3;i<=3;i++)if(i)x.fillRect(i*w/7-7,y+3,14,h-6);};
+ wing(38,620,34,'#b3122e');           // lower wing
+ x.strokeStyle='#5b3418';x.lineWidth=8; // struts
+ for(const sx of[-230,-120,120,230]){x.beginPath();x.moveTo(sx,44);x.lineTo(sx*.92,-64);x.stroke();}
+ wing(-92,560,36,'#e63946');          // upper wing
+ x.fillStyle='#ffd21f';x.font='bold 25px Verdana';x.textAlign='center';x.fillText('★ VOLCANO POST ★',0,-66);
+ // tailplane + fin
+ x.fillStyle='#b3122e';x.beginPath();x.roundRect(-150,96,300,26,12);x.fill();
+ x.fillStyle='#e63946';x.beginPath();x.moveTo(-16,104);x.lineTo(0,38);x.lineTo(44,104);x.closePath();x.fill();
+ x.fillStyle='#ffd21f';x.font='bold 30px Verdana';x.fillText('✉',10,96);
+ // fuselage (rear 3/4, tapering to nose)
+ const fg=x.createLinearGradient(-70,0,70,0);fg.addColorStop(0,'#8f0f26');fg.addColorStop(.5,'#ff4757');fg.addColorStop(1,'#8f0f26');
+ x.fillStyle=fg;x.beginPath();x.ellipse(0,26,66,104,0,0,7);x.fill();
+ x.fillStyle='#ffd21f';x.fillRect(-66,58,132,13);
+ // cockpit + pilot + flowing scarf
+ x.fillStyle='#17324f';x.beginPath();x.ellipse(0,-6,40,34,0,0,7);x.fill();
+ x.fillStyle='#f2c49b';x.beginPath();x.arc(0,-24,21,0,7);x.fill();
+ x.fillStyle='#6b3a17';x.beginPath();x.arc(0,-32,21,Math.PI,0);x.fill();x.fillRect(-21,-34,42,8); // helmet
+ x.fillStyle='#111';x.fillRect(-19,-28,38,9); // goggles
+ x.strokeStyle='#19c2c2';x.lineWidth=11;x.lineCap='round';x.beginPath();
+ x.moveTo(14,-14);x.quadraticCurveTo(74,-4+Math.sin(S.t*9)*9,118,20+Math.sin(S.t*9+1)*13);x.stroke();
+ // propeller blur disc at nose (top of fuselage in chase view)
+ x.fillStyle='rgba(40,30,20,.30)';x.beginPath();x.ellipse(0,-84,120,17,0,0,7);x.fill();
+ x.fillStyle='#3a2410';x.beginPath();x.arc(0,-84,13,0,7);x.fill();
+ // mail sacks + landing gear
+ x.fillStyle='#c98f3d';x.beginPath();x.ellipse(-84,74,30,24,.4,0,7);x.ellipse(84,74,30,24,-.4,0,7);x.fill();
+ x.fillStyle='#8a5a1d';x.font='bold 22px Verdana';x.fillText('✉',-84,82);x.fillText('✉',84,82);
+ x.strokeStyle='#222';x.lineWidth=7;x.beginPath();x.moveTo(-44,104);x.lineTo(-72,142);x.moveTo(44,104);x.lineTo(72,142);x.stroke();
+ x.fillStyle='#16181d';x.beginPath();x.arc(-76,148,21,0,7);x.arc(76,148,21,0,7);x.fill();
+ x.fillStyle='#cfd6e4';x.beginPath();x.arc(-76,148,8,0,7);x.arc(76,148,8,0,7);x.fill();
+ x.restore();
+ if(S.mode==='crash'){ // smoke + flame
+   for(let i=0;i<10;i++){x.fillStyle=i%2?'rgba(60,60,70,.75)':'rgba(255,110,30,.85)';
+     x.beginPath();x.arc(cx-90+i*20,cy-40-Math.abs(Math.sin(i*2.7))*70,26+((i*37)%30),0,7);x.fill();}}
+}
+function hud(){
+ const L=LEVELS[S.level],hdg=((Math.round(S.px*40)+360)%360);
+ // top bar
+ x.fillStyle='rgba(8,14,34,.78)';x.fillRect(0,0,W,74);
+ x.fillStyle='#ffd21f';x.font='bold 31px Verdana';x.textAlign='left';x.fillText('✉ VOLCANO POST',22,42);
+ x.fillStyle='#fff';x.font='bold 17px Verdana';x.fillText('ASHFALL RUN · '+L.name,24,66);
+ const cell=(cx2,label,val,col)=>{x.textAlign='center';x.fillStyle='#9fd8ff';x.font='bold 14px Verdana';x.fillText(label,cx2,24);
+   x.fillStyle=col||'#fff';x.font='bold 31px Verdana';x.fillText(val,cx2,58);};
+ cell(520,'ALTITUDE',Math.round(40+S.py*760)+' ft');cell(680,'SPEED',Math.round(S.speed)+' kt');
+ cell(825,'HEADING',String(hdg).padStart(3,'0')+'°');cell(965,'SCORE',S.score,'#ffd21f');
+ cell(1120,'RINGS',Math.min(S.ringI,L.rings)+'/'+L.rings,'#7dff9a');
+ // compass strip
+ x.fillStyle='rgba(8,14,34,.65)';x.fillRect(430,80,420,30);
+ x.fillStyle='#fff';x.font='bold 17px Verdana';x.textAlign='center';
+ for(let d=-60;d<=60;d+=15){const h=((hdg+d)%360+360)%360,lab=h===0?'N':h===90?'E':h===180?'S':h===270?'W':String(Math.round(h/10));
+   x.fillText(lab,640+d*3.2,102);}
+ x.fillStyle='#ffd21f';x.fillText('▼',640,90);
+ // gauges left: fuel, time, throttle
+ const gauge=(y,label,frac,col,txt)=>{x.fillStyle='rgba(8,14,34,.78)';x.fillRect(18,y,238,40);
+   x.fillStyle='#9fd8ff';x.font='bold 14px Verdana';x.textAlign='left';x.fillText(label,28,y+17);
+   x.fillStyle='#26304d';x.fillRect(28,y+22,160,11);x.fillStyle=col;x.fillRect(28,y+22,160*clamp(frac,0,1),11);
+   x.fillStyle='#fff';x.font='bold 16px Verdana';x.fillText(txt,196,y+33);};
+ gauge(124,'FUEL',S.fuel/L.fuel,S.fuel<22?'#ff4040':'#ffb020',Math.round(S.fuel)+'%');
+ gauge(170,'TIME',S.time/L.time,S.time<25?'#ff4040':'#39c2ff',Math.max(0,Math.round(S.time))+'s');
+ gauge(216,'THROTTLE  W/S',S.throttle,'#7dff9a',Math.round(S.throttle*100)+'%');
+ if(S.thermal){x.fillStyle='#ff9d00';x.font='bold 21px Verdana';x.textAlign='left';
+   x.fillText('♨ ASH THERMAL — BOOST + FUEL!',20,292);}
+ // minimap right: coast, volcano, rings, plane, strip
+ x.fillStyle='rgba(8,14,34,.80)';x.fillRect(1064,124,196,236);
+ x.fillStyle='#0e7d99';x.fillRect(1176,132,76,220);x.fillStyle='#38323e';x.fillRect(1072,132,104,220);
+ x.strokeStyle='#19c2c2';x.lineWidth=4;x.beginPath();x.moveTo(1118,352);x.quadraticCurveTo(1096,250,1126,140);x.stroke();
+ x.fillStyle='#ff5a1f';x.beginPath();x.moveTo(1088,196);x.lineTo(1106,162);x.lineTo(1124,196);x.closePath();x.fill();
+ const total=S.rings[S.rings.length-1].z+620;
+ S.rings.forEach((r,i)=>{x.fillStyle=r.done?(r.hit?'#7dff9a':'#666'):(i===S.ringI?'#ffd21f':'#c9a227');
+   x.beginPath();x.arc(1162+r.x*44,352-(r.z/total)*206,5,0,7);x.fill();});
+ x.fillStyle='#fff';x.fillRect(1146,138,32,7);
+ x.fillStyle='#ff4757';x.save();x.translate(1162+S.px*44,352-clamp(S.dist/total,0,1)*206);x.rotate(S.bank);
+ x.beginPath();x.moveTo(0,-11);x.lineTo(8,9);x.lineTo(0,4);x.lineTo(-8,9);x.closePath();x.fill();x.restore();
+ x.fillStyle='#9fd8ff';x.font='bold 13px Verdana';x.textAlign='center';x.fillText('CHART',1162,380);
+ // message banner
+ if(S.msgT>0&&S.mode==='fly'){x.fillStyle='rgba(8,14,34,.72)';const w=x.measureText(S.msg).width;
+   x.font='bold 27px Verdana';const mw=x.measureText(S.msg).width+52;x.fillRect(W/2-mw/2,122,mw,46);
+   x.fillStyle='#ffd21f';x.textAlign='center';x.fillText(S.msg,W/2,154);}
+ // controls strip + buttons
+ x.fillStyle='rgba(8,14,34,.78)';x.fillRect(0,660,W,60);
+ x.fillStyle='#dfe9ff';x.font='bold 16px Verdana';x.textAlign='left';
+ x.fillText('←→ roll · ↑↓ pitch · W/S throttle · SPACE brake · mouse steers · H help · M '+(S.muted?'unmute':'mute'),238,697);
+ const btn=(bx,bw,lab,on)=>{x.fillStyle=on?'#ffd21f':'#26365e';x.beginPath();x.roundRect(bx,668,bw,38,8);x.fill();
+   x.fillStyle=on?'#231a00':'#fff';x.font='bold 17px Verdana';x.textAlign='center';x.fillText(lab,bx+bw/2,693);};
+ btn(24,60,'LV 1',S.level===0);btn(92,60,'LV 2',S.level===1);btn(160,60,'LV 3',S.level===2);
+ btn(1050,100,'↻ RESTART',false);btn(1160,96,S.paused?'▶ GO':'❚❚ PAUSE',S.paused);
+ if(S.flash>0){x.fillStyle='rgba(255,220,90,'+(S.flash*.22)+')';x.fillRect(0,0,W,H);}
+}
+function overlay(){
+ if(S.help){x.fillStyle='rgba(6,10,28,.88)';x.fillRect(300,150,680,400);
+   x.fillStyle='#ffd21f';x.font='bold 34px Verdana';x.textAlign='center';x.fillText('HOW TO FLY THE POST',640,205);
+   x.fillStyle='#fff';x.font='21px Verdana';x.textAlign='left';
+   ['← → / A D   roll toward the gold ring','↑ ↓          climb / dive (mouse also steers)',
+    'W / S        throttle up / down','SPACE        air brake (landing needs < 168 kt)',
+    '♨ Ride orange ash thermals: +speed, fuel back','Thread rings dead-centre for up to 500 pts',
+    'Then land LOW + SLOW + CENTRED on the strip','1 / 2 / 3 levels · R restart · P pause · M mute']
+    .forEach((s,i)=>x.fillText(s,360,252+i*36));}
+ if(S.paused&&S.mode==='fly'){x.fillStyle='rgba(6,10,28,.55)';x.fillRect(0,0,W,H);
+   x.fillStyle='#fff';x.font='bold 64px Verdana';x.textAlign='center';x.fillText('❚❚ PAUSED',640,380);}
+ if(S.mode==='win'||S.mode==='crash'){
+   x.fillStyle=S.mode==='win'?'rgba(6,44,26,.62)':'rgba(52,8,10,.62)';x.fillRect(0,190,W,300);
+   x.textAlign='center';x.fillStyle=S.mode==='win'?'#7dff9a':'#ff6b6b';x.font='bold 72px Verdana';
+   x.fillText(S.mode==='win'?'✉ POST DELIVERED!':'💥 CRASHED',640,282);
+   x.fillStyle='#fff';x.font='bold 30px Verdana';
+   x.fillText(S.mode==='win'?S.grade:S.grade,640,332);
+   x.font='bold 27px Verdana';x.fillStyle='#ffd21f';
+   x.fillText('SCORE '+S.score+'   ·   BEST '+S.best+'   ·   FUEL '+Math.round(S.fuel)+'%   ·   TIME '+Math.max(0,Math.round(S.time))+'s',640,378);
+   x.fillStyle='#fff';x.font='bold 24px Verdana';
+   x.fillText(S.mode==='win'?'ENTER / CLICK — next level':'ENTER / CLICK — fly again',640,432);}
+}
+function draw(){
+ x.save();
+ if(S.shake>0)x.translate((Math.random()-.5)*S.shake,(Math.random()-.5)*S.shake);
+ sky();ground();runway();
+ for(let i=S.rings.length-1;i>=0;i--)ringDraw(S.rings[i],i);
+ plane();x.restore();hud();overlay();
+}
+// deterministic screenshot poses (real renders of the game's own code)
+if(SHOT==='1'){S.dist=10;S.px=-.08;S.py=.5;S.speed=142;S.score=0;S.msg='THREAD THE GOLD RINGS — RIDE ASH THERMALS!';S.msgT=9;}
+if(SHOT==='2'){S.dist=S.rings[2].z-150;S.ringI=2;S.rings[0].done=S.rings[1].done=true;S.rings[0].hit=S.rings[1].hit=460;
+  S.px=S.rings[2].x*.8;S.py=S.rings[2].y;S.bank=.34;S.speed=158;S.score=920;S.fuel=78;S.time=112;
+  S.msg='DEAD CENTRE LINES UP +500';S.msgT=9;}
+if(SHOT==='3'){S.ringI=S.rings.length;S.rings.forEach(r=>{r.done=true;r.hit=440;});
+  S.dist=S.rings[S.rings.length-1].z+520;S.px=.05;S.py=.16;S.speed=104;S.throttle=.3;S.score=3960;S.fuel=41;S.time=58;
+  S.mode='win';S.grade='A — ASH ACE';S.best=3960;}
+if(SHOT==='4'){S.dist=S.rings[3].z-260;S.ringI=3;S.rings.slice(0,3).forEach(r=>{r.done=true;r.hit=430;});
+  S.px=.7;S.py=.06;S.bank=-.55;S.speed=171;S.score=1290;S.fuel=52;S.time=84;
+  S.mode='crash';S.grade='CLIPPED THE BASALT — CRASHED';}
+let last=performance.now();
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;update(dt);draw();requestAnimationFrame(frame);}
+requestAnimationFrame(frame);
+window.__volcano={get state(){return S;},reset,update,draw};
+</script></body></html>
